@@ -1,8 +1,9 @@
 package com.ivor.ivormusic.data
 
-import org.jaudiotagger.audio.AudioFileIO
-import org.jaudiotagger.tag.FieldKey
-import org.jaudiotagger.tag.images.ArtworkFactory
+import android.os.ParcelFileDescriptor
+import com.kyant.taglib.Picture
+import com.kyant.taglib.TagLib
+import java.io.IOException
 import java.io.File
 import java.util.Locale
 
@@ -18,13 +19,12 @@ import java.util.Locale
 internal object DownloadedAudioMetadata {
 
     /**
-     * Add portable tags without ever putting the downloaded media at risk.
+     * Add portable tags to a copy, never to the only downloaded audio file.
      *
-     * Some YouTube M4A layouts leave no free atom large enough for embedded
-     * artwork. jaudiotagger then shifts the MP4 data and can reject its own
-     * rewritten offsets. Performing that operation on the only downloaded
-     * copy made an otherwise playable song fail. The caller can now publish
-     * [sourceAudio] whenever this best-effort result fails.
+     * TagLib writes MP4/M4A artwork through the container's native picture
+     * metadata instead of asking jaudiotagger to rewrite MP4 atom offsets.
+     * The result is read back before it is accepted, so a failed or incomplete
+     * tag write falls back to the untouched download in DownloadRepository.
      */
     fun writeCopy(
         sourceAudio: File,
@@ -47,36 +47,88 @@ internal object DownloadedAudioMetadata {
         artworkFile: File?,
         lyrics: String?
     ) {
-        val taggedAudio = AudioFileIO.read(audioFile)
-        val tag = taggedAudio.tagOrCreateAndSetDefault
-
-        tag.setField(FieldKey.TITLE, song.title.ifBlank { audioFile.nameWithoutExtension })
-        song.artist.takeIf(String::isNotBlank)?.let { artist ->
-            tag.setField(FieldKey.ARTIST, artist)
-            tag.setField(FieldKey.ALBUM_ARTIST, artist)
+        if (!audioFile.isFile || audioFile.length() <= 0L) {
+            throw IOException("Downloaded audio is empty")
         }
-        song.album.takeIf(String::isNotBlank)?.let { tag.setField(FieldKey.ALBUM, it) }
-        lyrics?.takeIf(String::isNotBlank)?.let { tag.setField(FieldKey.LYRICS, it) }
 
-        artworkFile?.takeIf { it.isFile && it.length() > 0L }?.let { cover ->
-            tag.deleteArtworkField()
-            tag.setField(
-                ArtworkFactory.createArtworkFromFile(cover).apply {
-                    description = "Cover"
-                    pictureType = FRONT_COVER_PICTURE_TYPE
-                }
+        ParcelFileDescriptor.open(
+            audioFile,
+            ParcelFileDescriptor.MODE_READ_WRITE
+        ).use { descriptor ->
+            val currentMetadata = TagLib.getMetadata(
+                fd = duplicateFd(descriptor),
+                readPictures = false
+            ) ?: throw IOException("TagLib could not read ${audioFile.name}")
+
+            // Start with the existing map so unrelated container metadata is
+            // retained instead of being erased by a download enrichment pass.
+            val properties = currentMetadata.propertyMap.toMutableMap()
+            properties["TITLE"] = arrayOf(
+                song.title.ifBlank { audioFile.nameWithoutExtension }
             )
-        }
+            song.artist.takeIf(String::isNotBlank)?.let { artist ->
+                properties["ARTIST"] = arrayOf(artist)
+                properties["ALBUMARTIST"] = arrayOf(artist)
+            }
+            song.album.takeIf(String::isNotBlank)?.let { album ->
+                properties["ALBUM"] = arrayOf(album)
+            }
+            lyrics?.takeIf(String::isNotBlank)?.let { text ->
+                properties["LYRICS"] = arrayOf(text)
+            }
 
-        taggedAudio.commit()
+            if (!TagLib.savePropertyMap(duplicateFd(descriptor), properties)) {
+                throw IOException("TagLib could not save audio metadata")
+            }
+
+            artworkFile?.takeIf { it.isFile && it.length() > 0L }?.let { cover ->
+                val coverBytes = cover.readBytes()
+                if (coverBytes.isEmpty()) {
+                    throw IOException("Album artwork file is empty")
+                }
+
+                val picture = Picture(
+                    data = coverBytes,
+                    description = "Cover",
+                    pictureType = "Front Cover",
+                    mimeType = "image/jpeg"
+                )
+                if (!TagLib.savePictures(duplicateFd(descriptor), arrayOf(picture))) {
+                    throw IOException("TagLib could not embed album artwork")
+                }
+
+                // Verify the actual bytes stored in the audio container. This
+                // catches formats/builds where a native writer silently skips
+                // artwork even though the metadata write itself succeeded.
+                val embeddedPictures = TagLib.getPictures(duplicateFd(descriptor))
+                if (embeddedPictures.none { it.data.contentEquals(coverBytes) }) {
+                    throw IOException("Embedded album artwork verification failed")
+                }
+            }
+
+            val verifiedMetadata = TagLib.getMetadata(
+                fd = duplicateFd(descriptor),
+                readPictures = false
+            ) ?: throw IOException("TagLib could not verify saved metadata")
+            val expectedTitle = song.title.ifBlank { audioFile.nameWithoutExtension }
+            if (verifiedMetadata.propertyMap["TITLE"]?.firstOrNull() != expectedTitle) {
+                throw IOException("Saved audio title metadata did not verify")
+            }
+        }
     }
 
-    private const val FRONT_COVER_PICTURE_TYPE = 3
+    /**
+     * TagLib takes ownership of the supplied descriptor. Duplicate the
+     * ParcelFileDescriptor each time so the surrounding use block retains its
+     * own descriptor while the native library reads or writes the file.
+     */
+    private fun duplicateFd(descriptor: ParcelFileDescriptor): Int =
+        descriptor.dup().detachFd()
 }
 
 /**
  * Copy first, enrich second, and remove a rejected copy. Kept independent of
- * jaudiotagger so the non-destructive fallback contract has a JVM unit test.
+ * TagLib so the non-destructive fallback contract has a JVM unit test.
  */
 internal fun createMetadataCopy(
     sourceAudio: File,

@@ -228,6 +228,9 @@ dependencies {
     // Local files may carry lyrics in ID3, Vorbis/FLAC, MP4 and other tag
     // formats. Keep that container-specific parsing out of the player.
     implementation(libs.jaudiotagger)
+    // TagLib writes MP4/M4A cover art as native container metadata (covr).
+    // Keep jaudiotagger for LocalLyricsSource; downloads use TagLib instead.
+    implementation(libs.taglib)
 
     testImplementation(libs.junit)
     testImplementation(libs.mockito.core)

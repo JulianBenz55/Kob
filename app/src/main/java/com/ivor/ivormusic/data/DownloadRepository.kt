@@ -1087,10 +1087,9 @@ class DownloadRepository private constructor(private val context: Context) {
                     taggedAudioTemp = metadataCopy.getOrNull()
                     val audioToPublish = metadataCopy.getOrElse { error ->
                         // Portable tags are enrichment, not the song itself.
-                        // In particular, jaudiotagger cannot grow the metadata
-                        // atom in every YouTube M4A layout. Keep the untouched
-                        // download and publish the companion artwork/lyrics
-                        // instead of transferring the same audio three times.
+                        // If native tagging or its read-back verification fails,
+                        // publish the untouched download and keep companion
+                        // artwork/lyrics rather than risking a broken audio file.
                         KLog.w(
                             TAG,
                             "Portable metadata unavailable for ${song.title}; " +
