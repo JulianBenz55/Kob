@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!--
+        System-bar transparency is declared here, at window creation, not only
+        applied at runtime: enableEdgeToEdge() and the SideEffect in
+        IvorMusicTheme still run, but several OEM skins (HyperOS/MIUI and
+        friends on API 30-34) decide their own status-bar scrim from the theme
+        attributes the window was created with and ignore the later runtime
+        setters - which is why the status bar was opaque on those devices and
+        transparent everywhere else. AOSP only ever scrims the navigation bar;
+        the status-bar scrim is OEM-added, hence enforceStatusBarContrast too.
+    -->
+    <!--
+        The window attributes that arrived after minSdk (26) live on the
+        Platform.* parents, one copy per API folder (values-v28, -v29, -v30),
+        so each Android version is only handed attributes it understands.
+        Here, for 26-27, they are empty.
+    -->
+    <style name="Platform.Theme.IvorMusic" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <style name="Theme.IvorMusic" parent="Platform.Theme.IvorMusic">
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Platform.App.Starting" parent="Theme.SplashScreen" />
+
+    <!-- Splash Screen Theme (Android 12+) -->
+    <style name="Theme.App.Starting" parent="Platform.App.Starting">
+        <!-- Set the splash screen background color (Deep Purple) -->
+        <item name="windowSplashScreenBackground">#000000</item>
+        <!-- Use the animated vector drawable we created -->
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <!-- Set the animation duration (match the AVD duration) -->
+        <item name="windowSplashScreenAnimationDuration">800</item>
+        <!-- Post-splash theme (the actual app theme) -->
+        <item name="postSplashScreenTheme">@style/Theme.IvorMusic</item>
+    </style>
+</resources>
