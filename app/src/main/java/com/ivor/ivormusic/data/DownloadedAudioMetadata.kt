@@ -62,7 +62,7 @@ internal object DownloadedAudioMetadata {
 
             // Start with the existing map so unrelated container metadata is
             // retained instead of being erased by a download enrichment pass.
-            val properties = currentMetadata.propertyMap.toMutableMap()
+            val properties = HashMap(currentMetadata.propertyMap)
             properties["TITLE"] = arrayOf(
                 song.title.ifBlank { audioFile.nameWithoutExtension }
             )
